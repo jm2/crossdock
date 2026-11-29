@@ -15,6 +15,7 @@ package pages
 import (
 	"bytes"
 	"cmp"
+	"errors"
 	"fmt"
 	"html/template"
 	"net/url"
@@ -83,6 +84,10 @@ func Write(cfg *config.Config, env *publish.Env, generator string) error {
 	for _, f := range env.Packages {
 		byRepo[f.Repo] = append(byRepo[f.Repo], f)
 	}
+	meta := map[string][]publish.MetadataFile{}
+	for _, f := range env.Metadata {
+		meta[f.Repo] = append(meta[f.Repo], f)
+	}
 	repos := slices.Clone(cfg.Repos)
 	slices.SortFunc(repos, func(a, b config.Repo) int {
 		return cmp.Or(cmp.Compare(a.Format, b.Format), cmp.Compare(a.Name, b.Name))
@@ -91,7 +96,7 @@ func Write(cfg *config.Config, env *publish.Env, generator string) error {
 	var summaries []repoPage
 	for _, r := range repos {
 		p := buildRepo(r, byRepo[string(r.Format)+"/"+r.Name], c)
-		sums, byPath := checksums(p.Dir, byRepo[p.Dir])
+		sums, byPath := checksums(p.Dir, byRepo[p.Dir], meta[p.Dir])
 		p.SumsByPath = byPath
 		if _, err := env.Release.WriteFile(path.Join(p.Dir, SumsName), sums); err != nil {
 			return err
@@ -205,7 +210,7 @@ func buildRepo(r config.Repo, files []publish.PackageFile, c Common) repoPage {
 		p.SumCmd = "shasum -a 256"
 		open := "Then open the disk image and drag its contents into place."
 		if c.Signed {
-			open = "On a Mac, gpgv comes with GnuPG (brew install gnupg). " + open
+			open = "On a Mac, gpgv comes with GnuPG (brew install gnupg); crossdock verify -keyring crossdock.gpg SHA256SUMS.asc SHA256SUMS checks the signature too. " + open
 		}
 		p.ByHand = []string{
 			open,
@@ -330,8 +335,10 @@ func debParts(files []publish.PackageFile) (map[int][]publish.PackageFile, map[i
 // directories share a line. Should two different files ever share a name,
 // both are listed by their path in the repo instead, and byPath is set.
 // A name with a backslash, newline or carriage return is escaped as GNU
-// sha256sum writes it.
-func checksums(dir string, files []publish.PackageFile) (sums []byte, byPath bool) {
+// sha256sum writes it. The repo's metadata files follow the packages, by
+// their path in the repo (catalogs/all), so a client can check what it
+// fetched from the repo's root with crossdock verify -dir.
+func checksums(dir string, files []publish.PackageFile, meta []publish.MetadataFile) (sums []byte, byPath bool) {
 	digests := map[string]map[string]bool{}
 	for _, f := range files {
 		n := path.Base(f.Path)
@@ -361,7 +368,83 @@ func checksums(dir string, files []publish.PackageFile) (sums []byte, byPath boo
 	for _, e := range entries {
 		b.WriteString(e.line)
 	}
+	var metaEntries []entry
+	for _, m := range meta {
+		n := strings.TrimPrefix(m.Path, dir+"/")
+		metaEntries = append(metaEntries, entry{n, sumLine(m.SHA256, n)})
+	}
+	slices.SortFunc(metaEntries, func(a, b entry) int { return cmp.Or(cmp.Compare(a.name, b.name), cmp.Compare(a.line, b.line)) })
+	for _, e := range slices.Compact(metaEntries) {
+		b.WriteString(e.line)
+	}
 	return []byte(b.String()), byPath
+}
+
+// ParseSums reads a SHA256SUMS file as checksums writes it (and GNU
+// sha256sum, text or binary mode), into file name -> lower-case SHA-256.
+// A malformed line, or a name listed twice with different digests, is an
+// error.
+func ParseSums(data []byte) (map[string]string, error) {
+	out := map[string]string{}
+	for i, line := range strings.Split(string(data), "\n") {
+		if line == "" {
+			continue
+		}
+		escaped := strings.HasPrefix(line, `\`)
+		if escaped {
+			line = line[1:]
+		}
+		if len(line) < 67 || (line[64:66] != "  " && line[64:66] != " *") || !isHex(line[:64]) {
+			return nil, fmt.Errorf("line %d isn't \"<sha256>  <name>\"", i+1)
+		}
+		sum, name := strings.ToLower(line[:64]), line[66:]
+		if escaped {
+			var err error
+			if name, err = unescapeSumName(name); err != nil {
+				return nil, fmt.Errorf("line %d: %w", i+1, err)
+			}
+		}
+		if prev, ok := out[name]; ok && prev != sum {
+			return nil, fmt.Errorf("%q is listed twice, with different digests", name)
+		}
+		out[name] = sum
+	}
+	return out, nil
+}
+
+func isHex(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if c := s[i] | 0x20; !isDigit(s[i]) && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// unescapeSumName undoes sumEscaper.
+func unescapeSumName(s string) (string, error) {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] != '\\' {
+			b.WriteByte(s[i])
+			continue
+		}
+		if i+1 == len(s) {
+			return "", errors.New("name ends in a backslash")
+		}
+		i++
+		switch s[i] {
+		case '\\':
+			b.WriteByte('\\')
+		case 'n':
+			b.WriteByte('\n')
+		case 'r':
+			b.WriteByte('\r')
+		default:
+			return "", fmt.Errorf("unknown escape \\%c", s[i])
+		}
+	}
+	return b.String(), nil
 }
 
 // sumEscaper escapes a file name for a checksum line, as GNU coreutils does.
@@ -562,7 +645,12 @@ func snippetText(r config.Repo, c Common) (string, string, []string) {
 		if r.SiteDefault {
 			notes = append(notes, "A Mac without a matching ClientIdentifier gets the same list, from manifests/site_default.")
 		}
-		notes = append(notes, "Munki catalogs aren't signed, and a pkginfo can run scripts as root: reach this repo over HTTPS or a tailnet, not plain HTTP on a shared network. Disk images without a pkginfo are listed for download only.")
+		if c.Signed {
+			notes = append(notes, "Munki doesn't check signatures, and a pkginfo can run scripts as root. The signed SHA256SUMS lists this repo's catalogs, manifests and icons too, so a Munki preflight can check them with crossdock verify before Munki reads them (see crossdock's README). Without one, reach this repo over HTTPS or a tailnet, not plain HTTP on a shared network.")
+		} else {
+			notes = append(notes, "Munki catalogs aren't signed, and a pkginfo can run scripts as root: reach this repo over HTTPS or a tailnet, not plain HTTP on a shared network.")
+		}
+		notes = append(notes, "Disk images without a pkginfo are listed for download only.")
 		return "Munki", b.String(), notes
 	}
 	return string(r.Format), "", nil

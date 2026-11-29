@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `crossdock verify -keyring crossdock.gpg [-fingerprint FPR] [-dir DIR] SHA256SUMS.asc
+  SHA256SUMS` checks a detached signature with crossdock's own OpenPGP code, so a Mac or
+  Windows client needs no GnuPG. With `-dir`, every file under the directory must be listed in
+  the signed `SHA256SUMS` by its path, with that SHA-256.
+- A Munki repo's `SHA256SUMS` (and so `SHA256SUMS.asc`) also lists its catalogs, manifests and
+  icons, by path, after the disk images. Munki doesn't check signatures, and a pkginfo can carry
+  scripts it runs as root. `examples/munki-preflight` fetches them, checks them with `crossdock
+  verify`, and only then hands them to Munki through `file://` `CatalogURL`, `ManifestURL` and
+  `IconURL` preferences. The Munki CI job runs it with the real client, and checks that a
+  catalog changed on the server stops the run.
+- The Munki repo page and snippet notes point at the preflight for signed repos.
+
 ## [0.3.1] — 2026-11-29
 
 ### Changed

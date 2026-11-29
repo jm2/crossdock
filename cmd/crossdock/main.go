@@ -7,10 +7,13 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -49,6 +52,7 @@ commands:
   systemd-config  write systemd drop-ins that match the config's paths
   inspect       print the metadata crossdock reads from package files
   keygen        create a signing key (Ed25519) for publish
+  verify        check a signed SHA256SUMS, and optionally the files it lists
   version       print the version
 `
 
@@ -73,6 +77,8 @@ func main() {
 		err = cmdSystemd(os.Args[2:])
 	case "keygen":
 		err = cmdKeygen(os.Args[2:])
+	case "verify":
+		err = cmdVerify(os.Args[2:])
 	case "version", "--version", "-v":
 		fmt.Println("crossdock", version, runtime.GOOS+"/"+runtime.GOARCH, runtime.Version())
 	case "help", "-h", "--help":
@@ -182,7 +188,7 @@ func publishRelease(cfg *config.Config, env *publish.Env, now time.Time) error {
 		return err
 	}
 	// Packages describes this round's release only.
-	env.Now, env.Release, env.Packages = now, rel, nil
+	env.Now, env.Release, env.Packages, env.Metadata = now, rel, nil, nil
 	rel.Logf = log.Printf // warnings still show with -q
 	if cfg.NoSymlinks {
 		rel.NoSymlinks()
@@ -624,4 +630,123 @@ func cmdKeygen(args []string) error {
 		fmt.Printf("public key  %s\n", *pub)
 	}
 	return nil
+}
+
+const verifyUsage = `usage: crossdock verify -keyring FILE [-fingerprint FPR] [-dir DIR] [-q] SIGNATURE FILE
+
+Checks SIGNATURE, a detached signature such as SHA256SUMS.asc, over FILE
+against the public key in -keyring (crossdock.asc or crossdock.gpg).
+
+With -dir, FILE is a SHA256SUMS, and every file under DIR must be listed in
+it by its path relative to DIR, with that SHA-256. Files it lists that
+aren't there are fine. A Munki client's preflight uses this to check the
+catalogs, manifests and icons it fetched before Munki reads them.
+
+flags:
+`
+
+func cmdVerify(args []string) error {
+	fs := flag.NewFlagSet("verify", flag.ExitOnError)
+	keyring := fs.String("keyring", "", "the repo's public key, crossdock.asc or crossdock.gpg (required)")
+	want := fs.String("fingerprint", "", "require the signature to be by the key with this fingerprint")
+	dir := fs.String("dir", "", "check every file under this directory against the signed SHA256SUMS")
+	quiet := fs.Bool("q", false, "print nothing when the check passes")
+	fs.Usage = func() {
+		fmt.Fprint(fs.Output(), verifyUsage)
+		fs.PrintDefaults()
+	}
+	fs.Parse(args)
+	if *keyring == "" || fs.NArg() != 2 {
+		fs.Usage()
+		os.Exit(2)
+	}
+	kr, err := os.ReadFile(*keyring)
+	if err != nil {
+		return err
+	}
+	sig, err := os.ReadFile(fs.Arg(0))
+	if err != nil {
+		return err
+	}
+	data, err := os.ReadFile(fs.Arg(1))
+	if err != nil {
+		return err
+	}
+	fpr, err := sign.Verify(kr, sig, data)
+	if err != nil {
+		return fmt.Errorf("verify: %s: %w", fs.Arg(0), err)
+	}
+	if *want != "" && sign.NormalizeFingerprint(*want) != fpr {
+		return fmt.Errorf("verify: %s is signed by %s, not %s", fs.Arg(1), fpr, sign.NormalizeFingerprint(*want))
+	}
+	msg := fmt.Sprintf("%s: good signature by %s", fs.Arg(1), fpr)
+	if *dir != "" {
+		sums, err := pages.ParseSums(data)
+		if err != nil {
+			return fmt.Errorf("verify: %s: %w", fs.Arg(1), err)
+		}
+		n, err := checkTree(*dir, sums)
+		if err != nil {
+			return fmt.Errorf("verify: %w", err)
+		}
+		msg += fmt.Sprintf("; all %d files under %s match it", n, *dir)
+	}
+	if !*quiet {
+		fmt.Println(msg)
+	}
+	return nil
+}
+
+// checkTree checks that every file under dir is in sums, by its slash-
+// separated path relative to dir, with its SHA-256. Anything other than
+// regular files and directories, such as a symlink, fails the check, as
+// does a directory with no files.
+func checkTree(dir string, sums map[string]string) (int, error) {
+	n := 0
+	err := filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return nil
+		}
+		rel, err := filepath.Rel(dir, p)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		if !d.Type().IsRegular() {
+			return fmt.Errorf("%s isn't a regular file", p)
+		}
+		want, ok := sums[rel]
+		if !ok {
+			return fmt.Errorf("%s isn't listed (as %s)", p, rel)
+		}
+		got, err := fileSHA256(p)
+		if err != nil {
+			return err
+		}
+		if got != want {
+			return fmt.Errorf("%s: SHA-256 is %s, the signed list says %s", p, got, want)
+		}
+		n++
+		return nil
+	})
+	if err == nil && n == 0 {
+		err = fmt.Errorf("%s holds no files to check", dir)
+	}
+	return n, err
+}
+
+func fileSHA256(p string) (string, error) {
+	f, err := os.Open(p)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }

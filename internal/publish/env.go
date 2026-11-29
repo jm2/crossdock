@@ -28,6 +28,20 @@ type Env struct {
 	// in the order they reported them (see Record). The browseable pages
 	// and SHA256SUMS are built from it once every repo is published.
 	Packages []PackageFile
+	// Metadata collects the index files a repo's clients fetch that nothing
+	// else signs (Munki's catalogs, manifests and icons), so its signed
+	// SHA256SUMS can list them too (see RecordMetadata).
+	Metadata []MetadataFile
+}
+
+// MetadataFile is an index file that its repo's SHA256SUMS lists by its
+// path in the repo, after the packages.
+type MetadataFile struct {
+	// Repo is the repo's directory in the release, "<format>/<name>".
+	Repo string
+	// Path is the file's slash-separated path in the release, under Repo.
+	Path   string
+	SHA256 string
 }
 
 // PackageFile describes one package file in a release.
@@ -44,6 +58,10 @@ type PackageFile struct {
 // Record notes a package file a backend just added to the release. Call
 // it once per path, next to AddFile or AddVerified.
 func (e *Env) Record(f PackageFile) { e.Packages = append(e.Packages, f) }
+
+// RecordMetadata notes an index file a backend just wrote, for its repo's
+// SHA256SUMS. Call it once per path.
+func (e *Env) RecordMetadata(f MetadataFile) { e.Metadata = append(e.Metadata, f) }
 
 // FindFiles returns files under dir (recursively) whose names end with any
 // of the given suffixes, sorted. A matching symlink is an error.
