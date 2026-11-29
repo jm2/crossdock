@@ -254,8 +254,7 @@ echo "installed 1.3 through the checked catalogs"
 image 1.4
 publish
 served=$work/out/current/munki/smoke/catalogs/production
-sed 's|<key>name</key>|<key>postinstall_script</key><string>#!/bin/sh
-touch /tmp/crossdock-smoke-pwned</string><key>name</key>|' "$served" > "$work/tampered"
+sed 's|<key>name</key>|<key>postinstall_script</key><string>#!/bin/sh\&#10;touch /tmp/crossdock-smoke-pwned</string><key>name</key>|' "$served" > "$work/tampered"
 mv "$work/tampered" "$served"
 run_msu
 [[ $(installed) == 1.3 ]] || fail "with a tampered catalog, installed version is $(installed), want 1.3"
