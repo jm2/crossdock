@@ -106,15 +106,20 @@ func TestWriteSigned(t *testing.T) {
 			t.Errorf("root page lacks %q", want)
 		}
 	}
-	// The GooGet snippet installs googet first where it's missing, from
-	// Google's package pinned by SHA-256.
+	// The GooGet snippet installs googet first where it's missing, from the
+	// package for the machine's architecture, pinned by SHA-256.
 	gooSetup := []string{
 		"if (-not (Get-Command googet -ErrorAction SilentlyContinue)) {\n",
-		"curl.exe -fsSLo $goo &#39;" + googetGooURL + "&#39;\n",
+		"PROCESSOR_ARCHITECTURE\n  if ($arch -eq &#39;ARM64&#39;) {\n" +
+			"    $url = &#39;" + googetARM64URL + "&#39;\n" +
+			"    $want = &#39;" + googetARM64SHA256 + "&#39;\n  } else {\n" +
+			"    $url = &#39;" + googetX64URL + "&#39;\n" +
+			"    $want = &#39;" + googetX64SHA256 + "&#39;\n  }\n",
+		"curl.exe -fsSLo $goo $url\n",
 		"$sha = (certutil.exe -hashfile $goo SHA256)[1] -replace &#39; &#39;\n",
-		"if ($sha -ne &#39;" + googetGooSHA256 + "&#39;) { throw",
+		"if ($sha -ne $want) { throw",
 		"setx.exe GooGetRoot $env:GooGetRoot /M &gt; $null\n",
-		"-noconfirm install -sources &#39;" + googetRepo + "&#39; googet\n",
+		"-noconfirm install $goo\n",
 		"$env:GooGetRoot = &#34;$env:ProgramData\\GooGet&#34;\n",
 		// Prepended, so the session's own PATH entries stay.
 		"$env:Path = &#34;$env:GooGetRoot;$env:Path&#34;\n}\n" + HTTPOnlyStart + "$conf = ",

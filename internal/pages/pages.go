@@ -380,14 +380,17 @@ func sumLine(sha256, name string) string {
 // from downloads pinned by SHA-256. Update these together with the Munki CI
 // job and build-aux/ci/googet-smoke.ps1, which run the snippets for real.
 const (
-	// GitHub's newest googet.exe is v2.20.0 (2024), so the snippet takes
-	// googet.exe out of Google's own googet package and has it install googet
-	// by name from Google's repo. Google's 20261003.00 build is googet 3.4.0
-	// (google/googet b40235e). That googet can't install a lone .goo on a
-	// machine with no repo (google/googet#218), hence -sources.
-	googetRepo      = "https://packages.cloud.google.com/yuck/repos/google-compute-engine-stable"
-	googetGooSHA256 = "e1674fc9ea06609451ccc5726e585a660e298c47ed5fd4283c27ef382c2fe356"
-	googetGooURL    = "https://packages.cloud.google.com/yuck/pool/google-compute-engine-stable/" + googetGooSHA256 + "-googet-x86_64-20261003.00.0@1.goo"
+	// google/googet's newest release on GitHub is v2.20.0 (2024), so the
+	// snippet installs GooGet from the jm2/googet fork's release: it takes
+	// googet.exe out of the googet package and has it install that package,
+	// which a googet without any repo can do there. ARM64 machines get the
+	// arm64 build, as googet only installs packages for its own architecture
+	// and those it can emulate: an x86_64 googet never picks arm64 packages.
+	googetRelease     = "https://github.com/jm2/googet/releases/download/v3.5.0-rc2/"
+	googetX64URL      = googetRelease + "googet.x86_64.3.5.0-rc2%400.goo"
+	googetX64SHA256   = "955bcc5e5c89ab481ee0bef820fcdb61568e7c4eda90075e84040f6590277967"
+	googetARM64URL    = googetRelease + "googet.arm64.3.5.0-rc2%400.goo"
+	googetARM64SHA256 = "b6a6c8eb50bb4f6421b6da2e70bdd47afa1e87c861b46d17193f2702e13c37a7"
 
 	munkitoolsVersion = "7.4.2"
 	munkitoolsPkg     = "munkitools-7.4.2.5904.pkg"
@@ -488,15 +491,25 @@ func snippetText(r config.Repo, c Common) (string, string, []string) {
 		// sets GooGetRoot. Not Get-FileHash either: that's a script module
 		// function, which Windows client's default execution policy
 		// (Restricted) may refuse to load. certutil prints the hash on
-		// its second line (spaced on Windows 8.1 and older).
+		// its second line (spaced on Windows 8.1 and older). The machine's
+		// architecture comes from the registry: an x64 PowerShell emulated
+		// on ARM64 sees AMD64 in $env:PROCESSOR_ARCHITECTURE.
 		l("if (-not (Get-Command googet -ErrorAction SilentlyContinue)) {")
+		l(`  $arch = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment').PROCESSOR_ARCHITECTURE`)
+		l("  if ($arch -eq 'ARM64') {")
+		l("    $url = '", googetARM64URL, "'")
+		l("    $want = '", googetARM64SHA256, "'")
+		l("  } else {")
+		l("    $url = '", googetX64URL, "'")
+		l("    $want = '", googetX64SHA256, "'")
+		l("  }")
 		l("  $goo = Join-Path $env:TEMP googet.goo")
-		l("  curl.exe -fsSLo $goo '", googetGooURL, "'")
+		l("  curl.exe -fsSLo $goo $url")
 		l("  if ($LASTEXITCODE) { throw 'googet.goo: download failed' }")
 		l("  $sha = (certutil.exe -hashfile $goo SHA256)[1] -replace ' '")
-		l("  if ($sha -ne '", googetGooSHA256, "') { throw 'googet.goo: SHA-256 mismatch' }")
+		l("  if ($sha -ne $want) { throw 'googet.goo: SHA-256 mismatch' }")
 		l("  tar.exe -xf $goo -C $env:TEMP googet.exe")
-		l(`  & "$env:TEMP\googet.exe" -root "$env:ProgramData\GooGet" -noconfirm install -sources '`, googetRepo, "' googet")
+		l(`  & "$env:TEMP\googet.exe" -root "$env:ProgramData\GooGet" -noconfirm install $goo`)
 		l("  if ($LASTEXITCODE) { throw 'googet could not install itself (is this PowerShell elevated?)' }")
 		l(`  Remove-Item $goo, "$env:TEMP\googet.exe"`)
 		// googet's install sets GooGetRoot and PATH machine-wide, but this
@@ -528,7 +541,7 @@ func snippetText(r config.Repo, c Common) (string, string, []string) {
 		l("googet addrepo ", r.Name, " ", repoURL)
 		l("googet available")
 		return "GooGet", b.String(), []string{
-			"Run it in an elevated PowerShell. Where googet isn't installed, the if block installs it from Google's Compute Engine repository: it checks Google's googet package against its SHA-256, then has the googet.exe inside install googet from there.",
+			"Run it in an elevated PowerShell. Where googet isn't installed, the if block installs GooGet 3.5.0-rc2 from the jm2/googet release on GitHub: it downloads the googet package for the machine's architecture (x64 or ARM64), checks it against its SHA-256, then has the googet.exe inside install it.",
 			"GooGet has no index signatures: serve it over HTTPS, or keep it on a trusted LAN. GooGet skips http:// repos unless googet.conf sets allowunsafeurl: true, which the snippet sets when this page comes over plain HTTP. It applies to every repo on that machine.",
 		}
 	case config.FormatMunki:

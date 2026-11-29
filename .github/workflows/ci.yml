@@ -205,12 +205,17 @@ jobs:
         if: failure()
         run: sudo cat "/Library/Managed Installs/Logs/ManagedSoftwareUpdate.log" || true
 
-  # The landing page's GooGet snippet on a Windows runner without GooGet, in
-  # Constrained Language Mode: it installs GooGet from Google's repo, adds a
-  # goo repo served by `crossdock serve`, and installs a package from it.
+  # The landing page's GooGet snippet on Windows runners without GooGet, in
+  # Constrained Language Mode: it installs GooGet from the jm2/googet
+  # release (the x64 or ARM64 build), adds a goo repo served by `crossdock
+  # serve`, and installs a package from it.
   googet:
-    name: GooGet snippet against crossdock (Windows)
-    runs-on: windows-latest
+    name: GooGet snippet against crossdock (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
