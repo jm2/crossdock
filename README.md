@@ -341,10 +341,11 @@ its snippet sets that too. `crossdock serve` and the config from
 nginx config made by crossdock 0.3.0 or earlier); other servers show them,
 so set an `https://` `public_url` there. Where
 `googet` isn't installed, the landing page's snippet installs it first, in
-an elevated PowerShell. It downloads Google's googet package from Google's
-Compute Engine repository, pinned by SHA-256, and has the `googet.exe`
-inside install googet from there. GitHub's newest `googet.exe` is v2.20.0,
-from 2024. The snippet calls no .NET methods (`certutil` checks the
+an elevated PowerShell. It downloads GooGet 3.5.0-rc2's googet package
+from the [jm2/googet release](https://github.com/jm2/googet/releases/tag/v3.5.0-rc2),
+the x64 or ARM64 build to match the machine, pinned by SHA-256, and has the
+`googet.exe` inside install it. google/googet's newest release on GitHub is
+v2.20.0, from 2024. The snippet calls no .NET methods (`certutil` checks the
 SHA-256, `setx` sets `GooGetRoot`), so it also runs in Constrained Language
 Mode, as on a machine locked down with WDAC or AppLocker, and under the
 Restricted execution policy.

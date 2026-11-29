@@ -9,8 +9,9 @@
 #      locked-down machine: in Constrained Language Mode, with googet's own
 #      install script constrained too, as under a WDAC or AppLocker policy,
 #      and under Windows client's default execution policy (Restricted).
-#      googet is missing, so its if block installs GooGet from Google's
-#      repo; the page comes over plain HTTP, so the snippet sets
+#      googet is missing, so its if block installs GooGet from the
+#      jm2/googet release, the build for the runner's architecture (x64 or
+#      ARM64); the page comes over plain HTTP, so the snippet sets
 #      allowunsafeurl in googet.conf; and the rest adds the crossdock repo
 #   3. installs the package from the repo and checks its file
 #   4. runs the if block again, which must leave GooGet alone
@@ -51,6 +52,10 @@ function Fail([string]$msg) {
 
 if (Get-Command googet -ErrorAction SilentlyContinue) { Fail 'googet is already installed; this needs a machine without it' }
 [Environment]::OSVersion.VersionString
+# The googet package the snippet must pick, found without its registry check.
+$os = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture
+$gooArch = if ($os -eq 'Arm64') { 'arm64' } else { 'x86_64' }
+"$os machine: the snippet should install googet.$gooArch"
 
 # 1. A package that installs one file. pwsh writes UTF-8 without a BOM.
 $stage = New-Item -ItemType Directory "$work\stage"
@@ -109,7 +114,7 @@ try {
   if (-not (Get-Command googet -ErrorAction SilentlyContinue)) { Fail "the snippet didn't put googet on the machine's PATH" }
   $installed = googet installed | Out-String
   $installed
-  if ($installed -notmatch 'googet\.x86_64') { Fail "googet doesn't list itself as installed" }
+  if ($installed -notmatch "googet\.$gooArch\b") { Fail "googet doesn't list itself as installed, as googet.$gooArch" }
   "installed GooGet with the landing page's snippet"
   if (-not ((Test-Path "$root\googet.conf") -and (Select-String -Quiet '^allowunsafeurl:\s*true\s*$' "$root\googet.conf"))) {
     Fail "the snippet didn't set allowunsafeurl in googet.conf"

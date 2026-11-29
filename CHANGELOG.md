@@ -10,12 +10,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - The landing page's GooGet and Munki snippets install their client where it's missing, and
-  skip it where it's there. For GooGet, it takes `googet.exe` from Google's googet package in
-  Google's Compute Engine repository (20261003.00, googet 3.4.0), pinned by SHA-256, and has it
-  install googet from that repo. For Munki, it installs munkitools 7.4.2 from Munki's releases,
-  pinned by SHA-256. CI runs both for real: the Munki job installs munkitools with the page's
-  block, and a new Windows job installs GooGet with the page's snippet, then a package from a
-  goo repo served by `crossdock serve`.
+  skip it where it's there. For GooGet, it downloads GooGet 3.5.0-rc2's googet package from the
+  jm2/googet release on GitHub (the x64 or ARM64 build, to match the machine), pinned by
+  SHA-256, and has the `googet.exe` inside install it. For Munki, it installs munkitools 7.4.2
+  from Munki's releases, pinned by SHA-256. CI runs both for real: the Munki job installs
+  munkitools with the page's block, and a new Windows job, on x64 and ARM64 runners, installs
+  GooGet with the page's snippet, then a package from a goo repo served by `crossdock serve`.
 - Over plain HTTP, the GooGet snippet also sets `allowunsafeurl: true` in `googet.conf`, which
   GooGet needs for `http://` repos, unless it's already set. The page marks those lines, and
   `crossdock serve` and the generated nginx config comment them out for HTTPS requests (pages
