@@ -5,6 +5,7 @@ package pages
 
 import (
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -360,7 +361,7 @@ func TestChecksumsNameClash(t *testing.T) {
 		pf("arch/x", "x86_64/a-1-1-any.pkg.tar.zst", "a", "1-1", "any", 1, '1'),
 		pf("arch/x", "aarch64/a-1-1-any.pkg.tar.zst", "a", "1-1", "any", 1, '2'),
 		pf("arch/x", "x86_64/b-1-1-x86_64.pkg.tar.zst", "b", "1-1", "x86_64", 1, '3'),
-	})
+	}, nil)
 	got := string(b)
 	want := strings.Repeat("2", 64) + "  aarch64/a-1-1-any.pkg.tar.zst\n" +
 		strings.Repeat("3", 64) + "  b-1-1-x86_64.pkg.tar.zst\n" +
@@ -378,7 +379,7 @@ func TestChecksumsNameClash(t *testing.T) {
 	if page := read(t, e, "arch/games/index.html"); !strings.Contains(page, "lists those by their path in the repo") {
 		t.Error("the page doesn't explain path entries in SHA256SUMS")
 	}
-	if _, byPath := checksums("arch/x", e.Packages[:1]); byPath {
+	if _, byPath := checksums("arch/x", e.Packages[:1], nil); byPath {
 		t.Error("byPath set without a clash")
 	}
 }
@@ -391,13 +392,75 @@ func TestChecksumsEscape(t *testing.T) {
 		pf("arch/x", `x86_64/a\b-1-1-any.pkg.tar.zst`, "a", "1-1", "any", 1, '2'),
 		pf("arch/x", "x86_64/b-1-1-any.pkg.tar.zst", "b", "1-1", "any", 1, '3'),
 		pf("arch/x", "x86_64/c\r-1-1-any.pkg.tar.zst", "c", "1-1", "any", 1, '4'),
-	})
+	}, nil)
 	want := `\` + strings.Repeat("2", 64) + `  a\\b-1-1-any.pkg.tar.zst` + "\n" +
 		`\` + strings.Repeat("1", 64) + `  b\nc-1-1-any.pkg.tar.zst` + "\n" +
 		strings.Repeat("3", 64) + "  b-1-1-any.pkg.tar.zst\n" +
 		`\` + strings.Repeat("4", 64) + `  c\r-1-1-any.pkg.tar.zst` + "\n"
 	if string(b) != want {
 		t.Errorf("checksums:\n%s\nwant:\n%s", b, want)
+	}
+}
+
+func TestChecksumsMetadata(t *testing.T) {
+	// Metadata follows the packages, by its path in the repo, sorted, each
+	// path once.
+	h := func(c byte) string { return strings.Repeat(string(c), 64) }
+	b, _ := checksums("munki/m", []publish.PackageFile{
+		pf("munki/m", "pkgs/game/game-1.dmg", "game", "1", "", 1, 'a'),
+	}, []publish.MetadataFile{
+		{Repo: "munki/m", Path: "munki/m/manifests/m", SHA256: h('1')},
+		{Repo: "munki/m", Path: "munki/m/catalogs/all", SHA256: h('3')},
+		{Repo: "munki/m", Path: "munki/m/icons/game.png", SHA256: h('2')},
+		{Repo: "munki/m", Path: "munki/m/catalogs/all", SHA256: h('3')},
+	})
+	want := h('a') + "  game-1.dmg\n" + h('3') + "  catalogs/all\n" + h('2') + "  icons/game.png\n" + h('1') + "  manifests/m\n"
+	if string(b) != want {
+		t.Errorf("checksums:\n%s\nwant:\n%s", b, want)
+	}
+	sums, err := ParseSums(b)
+	if err != nil || len(sums) != 4 || sums["catalogs/all"] != h('3') || sums["game-1.dmg"] != h('a') {
+		t.Errorf("ParseSums = %v, %v", sums, err)
+	}
+}
+
+func TestParseSums(t *testing.T) {
+	// What checksums writes, escapes included, reads back.
+	files := []publish.PackageFile{
+		pf("arch/x", "x86_64/b\nc-1-1-any.pkg.tar.zst", "b", "1-1", "any", 1, '1'),
+		pf("arch/x", `x86_64/a\b-1-1-any.pkg.tar.zst`, "a", "1-1", "any", 1, '2'),
+		pf("arch/x", "x86_64/c\r-1-1-any.pkg.tar.zst", "c", "1-1", "any", 1, '4'),
+	}
+	b, _ := checksums("arch/x", files, nil)
+	sums, err := ParseSums(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range files {
+		if n := path.Base(f.Path); sums[n] != f.SHA256 {
+			t.Errorf("%q: %q, want %q", n, sums[n], f.SHA256)
+		}
+	}
+	// GNU binary mode and upper-case digests read too.
+	if s, err := ParseSums([]byte(strings.Repeat("A", 64) + " *x.bin\n")); err != nil || s["x.bin"] != strings.Repeat("a", 64) {
+		t.Errorf("binary mode: %v, %v", s, err)
+	}
+	for name, bad := range map[string]string{
+		"short digest": "abc  x\n",
+		"not hex":      strings.Repeat("g", 64) + "  x\n",
+		"one space":    strings.Repeat("a", 64) + " x\n",
+		"no name":      strings.Repeat("a", 64) + "  \n",
+		"bad escape":   `\` + strings.Repeat("a", 64) + `  x\t` + "\n",
+		"trailing esc": `\` + strings.Repeat("a", 64) + `  x\` + "\n",
+		"conflict":     strings.Repeat("a", 64) + "  x\n" + strings.Repeat("b", 64) + "  x\n",
+	} {
+		if s, err := ParseSums([]byte(bad)); err == nil {
+			t.Errorf("%s: ParseSums accepted it: %v", name, s)
+		}
+	}
+	// The same line twice is fine.
+	if _, err := ParseSums([]byte(strings.Repeat("a", 64) + "  x\n" + strings.Repeat("a", 64) + "  x\n")); err != nil {
+		t.Errorf("repeated line: %v", err)
 	}
 }
 

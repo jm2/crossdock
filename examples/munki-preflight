@@ -1,0 +1,88 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Munki preflight for a signed crossdock repo.
+#
+# Munki doesn't check signatures, and a pkginfo can carry scripts that Munki
+# runs as root. crossdock's signed SHA256SUMS lists a Munki repo's catalogs,
+# manifests and icons as well as its disk images, so this script fetches
+# them, checks them with crossdock verify, and only then puts them where
+# Munki reads them. Munki still downloads the disk images from the server,
+# and checks each one against installer_item_hash in the checked catalog.
+#
+# Install it, root-owned and mode 755, as /usr/local/munki/preflight (or
+# call it from the preflight you have), with crossdock and the repo's public
+# key beside it, also root-owned:
+#
+#   /usr/local/crossdock/crossdock        the darwin build from a release
+#   /usr/local/crossdock/crossdock.gpg    from the server, checked against
+#                                         the fingerprint on its landing page
+#
+# Then point Munki at the checked copies:
+#
+#   prefs=/Library/Preferences/ManagedInstalls
+#   sudo defaults write $prefs SoftwareRepoURL http://<host>:8080/munki/<repo>
+#   sudo defaults write $prefs CatalogURL file:///usr/local/crossdock/munki/catalogs/
+#   sudo defaults write $prefs ManifestURL file:///usr/local/crossdock/munki/manifests/
+#   sudo defaults write $prefs IconURL file:///usr/local/crossdock/munki/icons/
+#
+# Set CROSSDOCK_FINGERPRINT below (or in the environment) to also pin the
+# key. When a check fails, the script exits non-zero and Munki skips the run,
+# so a tampered catalog never reaches it. It doesn't stop an old, validly
+# signed SHA256SUMS being replayed, which can only offer what the repo
+# offered then.
+set -eu
+
+crossdock=${CROSSDOCK:-/usr/local/crossdock/crossdock}
+keyring=${CROSSDOCK_KEYRING:-/usr/local/crossdock/crossdock.gpg}
+fingerprint=${CROSSDOCK_FINGERPRINT:-}
+dest=${CROSSDOCK_MUNKI_DIR:-/usr/local/crossdock/munki}
+repo=${CROSSDOCK_REPO_URL:-$(/usr/bin/defaults read /Library/Preferences/ManagedInstalls SoftwareRepoURL)}
+
+# Munki passes the run type. Install-only runs install what an earlier,
+# checked run downloaded, and don't read the catalogs.
+case ${1:-} in
+installwithnologout | logoutinstall) exit 0 ;;
+esac
+
+say() { echo "crossdock preflight: $*" >&2; }
+verify() { "$crossdock" verify -q -keyring "$keyring" ${fingerprint:+-fingerprint "$fingerprint"} "$@"; }
+fetch() { /usr/bin/curl -fsS --max-time 300 --retry 2 -o "$2" "$repo/$1"; }
+
+# refresh fetches and checks everything into $1/tree.
+refresh() {
+  fetch SHA256SUMS "$1/SHA256SUMS" && fetch SHA256SUMS.asc "$1/SHA256SUMS.asc" || return
+  verify "$1/SHA256SUMS.asc" "$1/SHA256SUMS" || return
+  mkdir "$1/tree"
+  # The checked list names every file to fetch. Escaped names (a leading
+  # backslash) can't be Munki names, so they don't match.
+  grep -E '^[0-9a-f]{64}  (catalogs|manifests|icons)/' "$1/SHA256SUMS" | cut -c67- > "$1/files"
+  [ -s "$1/files" ] || { say "SHA256SUMS lists no catalogs (crossdock 0.4 or later lists them)"; return 1; }
+  while IFS= read -r f; do
+    case $f in
+    *[!A-Za-z0-9._+/-]* | *..* | */ | *//*) say "refusing to fetch $f"; return 1 ;;
+    esac
+    mkdir -p "$1/tree/${f%/*}"
+    fetch "$f" "$1/tree/$f" || return
+  done < "$1/files"
+  verify -dir "$1/tree" "$1/SHA256SUMS.asc" "$1/SHA256SUMS"
+}
+
+parent=${dest%/*}
+mkdir -p "$parent"
+# A publish can swap releases between the fetches, so try twice.
+for try in 1 2; do
+  work=$(mktemp -d "$parent/.munki.XXXXXX")
+  if refresh "$work"; then
+    # Swap the checked copy in. Munki reads it after this script exits.
+    rm -rf "$dest.old"
+    if [ -e "$dest" ]; then mv "$dest" "$dest.old"; fi
+    mv "$work/tree" "$dest"
+    rm -rf "$dest.old" "$work"
+    exit 0
+  fi
+  rm -rf "$work"
+  [ "$try" = 2 ] || say "retrying"
+done
+say "$repo didn't check out against its signed SHA256SUMS; skipping this Munki run"
+exit 1

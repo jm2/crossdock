@@ -362,6 +362,36 @@ func TestPublish(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Errorf("recorded\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
+
+	// Metadata: every file a client fetches besides the disk images, with
+	// its digest, for the signed SHA256SUMS. pkgsinfo/ isn't fetched.
+	var recorded, onDisk []string
+	for _, f := range env.Metadata {
+		if f.Repo != "munki/games" {
+			t.Errorf("metadata %s recorded under repo %s", f.Path, f.Repo)
+		}
+		b := readOut(t, rel, f.Path)
+		if sum := sha256.Sum256(b); hex.EncodeToString(sum[:]) != f.SHA256 {
+			t.Errorf("metadata %s: recorded digest isn't the file's", f.Path)
+		}
+		recorded = append(recorded, f.Path)
+	}
+	for _, sub := range []string{"catalogs", "manifests", "icons"} {
+		root := filepath.Join(rel.Dir, "munki", "games", sub)
+		filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+			if err == nil && !d.IsDir() {
+				r, _ := filepath.Rel(rel.Dir, p)
+				onDisk = append(onDisk, filepath.ToSlash(r))
+			}
+			return err
+		})
+	}
+	slices.Sort(recorded)
+	slices.Sort(onDisk)
+	if !slices.Equal(recorded, onDisk) || !slices.Contains(recorded, "munki/games/manifests/groups/staff") ||
+		!slices.Contains(recorded, "munki/games/icons/_icon_hashes.plist") {
+		t.Errorf("metadata recorded\n%s\nfiles published\n%s", strings.Join(recorded, "\n"), strings.Join(onDisk, "\n"))
+	}
 	for _, w := range []string{
 		"orphan.dmg.pkginfo has no disk image beside it",
 		"loose.dmg has no .pkginfo sidecar: published for download only",
