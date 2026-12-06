@@ -15,23 +15,36 @@
 # key beside it, also root-owned:
 #
 #   /usr/local/crossdock/crossdock        the darwin build from a release
-#   /usr/local/crossdock/crossdock.gpg    from the server, checked against
-#                                         the fingerprint on its landing page
+#   /usr/local/crossdock/crossdock.gpg    the server's public key
 #
-# Then point Munki at the checked copies:
+# Get the key in a way that nobody on the network can change: copy it over
+# SSH, or check its fingerprint against the one crossdock publish logs on
+# the server. The landing page shows the fingerprint too, but over plain
+# HTTP, whoever can swap the key can swap that as well.
+#
+# Then point everything Munki reads, except the disk images, at the checked
+# copies. crossdock publishes no client resources (customizations for
+# Managed Software Center), so the last one leads nowhere; it keeps Munki
+# from taking them from the server unchecked:
 #
 #   prefs=/Library/Preferences/ManagedInstalls
 #   sudo defaults write $prefs SoftwareRepoURL http://<host>:8080/munki/<repo>
 #   sudo defaults write $prefs CatalogURL file:///usr/local/crossdock/munki/catalogs/
 #   sudo defaults write $prefs ManifestURL file:///usr/local/crossdock/munki/manifests/
 #   sudo defaults write $prefs IconURL file:///usr/local/crossdock/munki/icons/
+#   sudo defaults write $prefs ClientResourceURL file:///usr/local/crossdock/munki/client_resources/
 #
 # Set CROSSDOCK_FINGERPRINT below (or in the environment) to also pin the
 # key. When a check fails, the script exits non-zero and Munki skips the run,
-# so a tampered catalog never reaches it. It doesn't stop an old, validly
-# signed SHA256SUMS being replayed, which can only offer what the repo
-# offered then.
+# so a tampered catalog never reaches it. When the server can't be reached,
+# Munki goes on with the last checked copy, so it can still install what it
+# has downloaded. An old, validly signed SHA256SUMS can still be replayed,
+# which can only offer what the repo offered then.
 set -eu
+
+# This runs as root, so don't take tools from a PATH that sudo passed on.
+PATH=/usr/bin:/bin:/usr/sbin:/sbin
+export PATH
 
 crossdock=${CROSSDOCK:-/usr/local/crossdock/crossdock}
 keyring=${CROSSDOCK_KEYRING:-/usr/local/crossdock/crossdock.gpg}
@@ -39,15 +52,23 @@ fingerprint=${CROSSDOCK_FINGERPRINT:-}
 dest=${CROSSDOCK_MUNKI_DIR:-/usr/local/crossdock/munki}
 repo=${CROSSDOCK_REPO_URL:-$(/usr/bin/defaults read /Library/Preferences/ManagedInstalls SoftwareRepoURL)}
 
-# Munki passes the run type. Install-only runs install what an earlier,
-# checked run downloaded, and don't read the catalogs.
+# Munki passes the run type. These install what an earlier, checked run
+# downloaded, and don't read the catalogs. (managedsoftwareupdate
+# --installonly has no run type of its own, so it goes through the checks.)
 case ${1:-} in
 installwithnologout | logoutinstall) exit 0 ;;
 esac
 
 say() { echo "crossdock preflight: $*" >&2; }
 verify() { "$crossdock" verify -q -keyring "$keyring" ${fingerprint:+-fingerprint "$fingerprint"} "$@"; }
-fetch() { /usr/bin/curl -fsS --max-time 300 --retry 2 -o "$2" "$repo/$1"; }
+
+# fetch gets $1 from the repo into the file $2. It sets unreachable if curl
+# found no address, couldn't connect, or timed out.
+fetch() {
+  /usr/bin/curl -fsS --connect-timeout 10 --max-time 300 --retry 2 -o "$2" "$repo/$1" && return
+  case $? in 6 | 7 | 28) unreachable=yes ;; esac
+  return 1
+}
 
 # refresh fetches and checks everything into $1/tree.
 refresh() {
@@ -59,8 +80,8 @@ refresh() {
   grep -E '^[0-9a-f]{64}  (catalogs|manifests|icons)/' "$1/SHA256SUMS" | cut -c67- > "$1/files"
   [ -s "$1/files" ] || { say "SHA256SUMS lists no catalogs (crossdock 0.4 or later lists them)"; return 1; }
   while IFS= read -r f; do
-    case $f in
-    *[!A-Za-z0-9._+/-]* | *..* | */ | *//*) say "refusing to fetch $f"; return 1 ;;
+    case /$f/ in
+    *[!A-Za-z0-9._+/-]* | *//* | */./* | */../*) say "refusing to fetch $f"; return 1 ;;
     esac
     mkdir -p "$1/tree/${f%/*}"
     fetch "$f" "$1/tree/$f" || return
@@ -70,19 +91,40 @@ refresh() {
 
 parent=${dest%/*}
 mkdir -p "$parent"
+work=
+trap 'if [ -n "$work" ]; then rm -rf "$work"; fi' EXIT
+trap 'exit 1' HUP INT TERM
+
 # A publish can swap releases between the fetches, so try twice.
+bad=
 for try in 1 2; do
+  unreachable=
   work=$(mktemp -d "$parent/.munki.XXXXXX")
   if refresh "$work"; then
-    # Swap the checked copy in. Munki reads it after this script exits.
+    # Swap the checked copy in, with the signed list it was checked against.
+    # Munki reads it after this script exits.
     rm -rf "$dest.old"
     if [ -e "$dest" ]; then mv "$dest" "$dest.old"; fi
+    mv "$work/SHA256SUMS" "$dest.SHA256SUMS"
+    mv "$work/SHA256SUMS.asc" "$dest.SHA256SUMS.asc"
     mv "$work/tree" "$dest"
-    rm -rf "$dest.old" "$work"
+    rm -rf "$dest.old"
     exit 0
   fi
   rm -rf "$work"
+  work=
+  if [ -n "$unreachable" ]; then break; fi
+  bad=yes
   [ "$try" = 2 ] || say "retrying"
 done
-say "$repo didn't check out against its signed SHA256SUMS; skipping this Munki run"
+if [ -n "$bad" ]; then
+  say "$repo didn't check out against its signed SHA256SUMS; skipping this Munki run"
+  exit 1
+fi
+# Check the last copy again: the key or the pin may have changed since.
+if [ -d "$dest" ] && verify -dir "$dest" "$dest.SHA256SUMS.asc" "$dest.SHA256SUMS"; then
+  say "can't reach $repo; using the last checked copy"
+  exit 0
+fi
+say "can't reach $repo, and there's no checked copy to use; skipping this Munki run"
 exit 1

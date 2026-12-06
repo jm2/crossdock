@@ -17,8 +17,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   icons, by path, after the disk images. Munki doesn't check signatures, and a pkginfo can carry
   scripts it runs as root. `examples/munki-preflight` fetches them, checks them with `crossdock
   verify`, and only then hands them to Munki through `file://` `CatalogURL`, `ManifestURL` and
-  `IconURL` preferences. The Munki CI job runs it with the real client, and checks that a
-  catalog changed on the server stops the run.
+  `IconURL` preferences (and a `ClientResourceURL` that leads nowhere, so Munki takes nothing
+  else unchecked). With the server unreachable, Munki uses the last checked copy. The Munki CI
+  job runs it with the real client, and checks that a catalog changed on the server stops the
+  run, that Munki itself fetches nothing but disk images, and that a downloaded update installs
+  with the server down.
 - The Munki repo page and snippet notes point at the preflight for signed repos.
 
 ## [0.3.1] — 2026-11-29

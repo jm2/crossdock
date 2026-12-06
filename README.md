@@ -467,15 +467,29 @@ them before Munki reads them:
    URLs). Disk images still come from `SoftwareRepoURL`, and Munki checks
    each one against `installer_item_hash` in the checked catalog.
 
-If any check fails, the script exits non-zero, and Munki skips that run.
+Set `ClientResourceURL` to a `file://` URL as well. Otherwise Munki asks the
+server for Managed Software Center customizations, which crossdock doesn't
+publish and nothing checks.
+
+If any check fails, the script exits non-zero, and Munki skips that run. If
+the server can't be reached, Munki goes on with the last checked copy, so
+it can still install what it has downloaded.
+
 Install it root-owned as `/usr/local/munki/preflight`, with crossdock's
-darwin build and the repo's `crossdock.gpg` (checked against the landing
-page's fingerprint) in `/usr/local/crossdock`, all root-owned. Don't run a
-verifier from a directory your user can write to, such as Homebrew's: the
-preflight runs as root. The script's comments list the `defaults` to set.
-It doesn't stop an old, validly signed `SHA256SUMS` being replayed, which
-can only offer what the repo offered then. CI runs it with the real Munki
-client, including a catalog changed on the server, which it refuses.
+darwin build and the repo's `crossdock.gpg` in `/usr/local/crossdock`, all
+root-owned. Don't run a verifier from a directory your user can write to,
+such as Homebrew's: the preflight runs as root. The script's comments list
+the `defaults` to set.
+
+Get `crossdock.gpg` in a way that nobody on the network can change: copy it
+over SSH, or check its fingerprint against the one `crossdock publish` logs
+on the server. The landing page's fingerprint is no check on a key from the
+same plain-HTTP server, since whoever can swap one can swap both.
+
+The preflight doesn't stop an old, validly signed `SHA256SUMS` being
+replayed, which can only offer what the repo offered then. CI runs it with
+the real Munki client, including a catalog changed on the server, which it
+refuses, and a server that's down.
 
 ## Requirements
 
