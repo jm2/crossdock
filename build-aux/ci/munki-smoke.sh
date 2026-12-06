@@ -242,6 +242,7 @@ sudo defaults write "$prefs" CatalogURL file:///usr/local/crossdock/munki/catalo
 sudo defaults write "$prefs" ManifestURL file:///usr/local/crossdock/munki/manifests/
 sudo defaults write "$prefs" IconURL file:///usr/local/crossdock/munki/icons/
 sudo defaults write "$prefs" ClientResourceURL file:///usr/local/crossdock/munki/client_resources/
+sudo rm -f "/Library/Managed Installs/InstallInfo.plist"
 manifest managed_installs
 image 1.3
 publish

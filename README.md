@@ -472,14 +472,16 @@ server for Managed Software Center customizations, which crossdock doesn't
 publish and nothing checks.
 
 If any check fails, the script exits non-zero, and Munki skips that run. If
-the server can't be reached, Munki goes on with the last checked copy, so
-it can still install what it has downloaded.
+the server can't be reached, or takes too long, Munki goes on with the last
+checked copy, so it can still install what it has downloaded.
 
 Install it root-owned as `/usr/local/munki/preflight`, with crossdock's
 darwin build and the repo's `crossdock.gpg` in `/usr/local/crossdock`, all
 root-owned. Don't run a verifier from a directory your user can write to,
 such as Homebrew's: the preflight runs as root. The script's comments list
-the `defaults` to set.
+the `defaults` to set, and a last step: deleting Munki's `InstallInfo.plist`.
+It lists the pending updates from before setup, with scripts from unchecked
+catalogs, and Munki installs from it without reading the catalogs again.
 
 Get `crossdock.gpg` in a way that nobody on the network can change: copy it
 over SSH, or check its fingerprint against the one `crossdock publish` logs
