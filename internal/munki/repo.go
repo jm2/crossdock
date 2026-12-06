@@ -10,8 +10,11 @@
 // crossdock never looks inside a disk image: it checks the UDIF trailer,
 // and takes everything else from the sidecar.
 //
-// Munki catalogs and manifests aren't signed, and a pkginfo can carry
-// scripts Munki runs as root, so serve a Munki repo over TLS or a tailnet.
+// Munki doesn't check signatures, and a pkginfo can carry scripts Munki
+// runs as root. So the repo's signed SHA256SUMS lists the catalogs,
+// manifests and icons as well as the disk images: a client's preflight can
+// check them with crossdock verify before Munki reads them (see the
+// README). Without that, serve a Munki repo over TLS or a tailnet.
 package munki
 
 import (
@@ -135,6 +138,7 @@ func Publish(repo config.Repo, env *publish.Env) error {
 		if err := env.Release.AddVerified(it.icon, path.Join(root, "icons", name+IconSuffix), d); err != nil {
 			return err
 		}
+		env.RecordMetadata(publish.MetadataFile{Repo: root, Path: path.Join(root, "icons", name+IconSuffix), SHA256: d.SHA256})
 		iconHashes[name+IconSuffix] = d.SHA256
 	}
 
@@ -199,12 +203,12 @@ func Publish(repo config.Repo, env *publish.Env) error {
 	}
 	slices.Sort(catalogNames)
 	for c, entries := range catalogs {
-		if err := writePlist(env, path.Join(root, "catalogs", c), entries); err != nil {
+		if err := writeMetadata(env, root, "catalogs/"+c, entries); err != nil {
 			return err
 		}
 	}
 	if len(iconHashes) > 0 {
-		if err := writePlist(env, path.Join(root, "icons", "_icon_hashes.plist"), iconHashes); err != nil {
+		if err := writeMetadata(env, root, "icons/_icon_hashes.plist", iconHashes); err != nil {
 			return err
 		}
 	}
@@ -222,7 +226,7 @@ func Publish(repo config.Repo, env *publish.Env) error {
 		generated = append(generated, "site_default")
 	}
 	for _, m := range generated {
-		if err := writePlist(env, path.Join(root, "manifests", m), manifest); err != nil {
+		if err := writeMetadata(env, root, "manifests/"+m, manifest); err != nil {
 			return err
 		}
 	}
@@ -343,13 +347,24 @@ func summary(info map[string]any) string {
 	return s
 }
 
-func writePlist(env *publish.Env, rel string, v any) error {
+// writeMetadata writes a plist that clients fetch at sub, a path in the
+// repo, and records it for the repo's SHA256SUMS.
+func writeMetadata(env *publish.Env, root, sub string, v any) error {
 	data, err := EncodePlist(v)
 	if err != nil {
-		return fmt.Errorf("%s: %w", rel, err)
+		return fmt.Errorf("%s: %w", path.Join(root, sub), err)
 	}
-	_, err = env.Release.WriteFile(rel, data)
-	return err
+	return writeMetadataBytes(env, root, sub, data)
+}
+
+func writeMetadataBytes(env *publish.Env, root, sub string, data []byte) error {
+	rel := path.Join(root, sub)
+	d, err := env.Release.WriteFile(rel, data)
+	if err != nil {
+		return err
+	}
+	env.RecordMetadata(publish.MetadataFile{Repo: root, Path: rel, SHA256: d.SHA256})
+	return nil
 }
 
 // Manifest keys that hold item names, checked in hand-written manifests.
@@ -405,7 +420,7 @@ func copyManifests(repo config.Repo, env *publish.Env, root string, generated []
 		if err := checkManifest(m); err != nil {
 			return 0, fmt.Errorf("%s: %w", f, err)
 		}
-		if _, err := env.Release.WriteFile(path.Join(root, "manifests", rel), data); err != nil {
+		if err := writeMetadataBytes(env, root, "manifests/"+rel, data); err != nil {
 			return 0, err
 		}
 		rels[rel] = true

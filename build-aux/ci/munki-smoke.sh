@@ -17,6 +17,12 @@
 #      refused
 #   6. removes the item through managed_uninstalls
 #   7. checks a download by hand with the repo page's steps for macOS
+#   8. installs examples/munki-preflight, points Munki's CatalogURL,
+#      ManifestURL, IconURL and ClientResourceURL at the copies it checks
+#      against the signed SHA256SUMS, installs a new version through them,
+#      and checks that Munki itself fetches nothing but disk images. Then a
+#      catalog changed on the server stops the run, and with the server
+#      down, an update that's already downloaded still installs
 #
 #   CROSSDOCK=./crossdock build-aux/ci/munki-smoke.sh
 #
@@ -178,6 +184,8 @@ grep -E "GET \"/munki/smoke/pkgs/crossdock-smoke/$dmg\" 206 $((size - size / 2))
 for f in catalogs/production manifests/smoke-client; do
   grep -q "GET \"/munki/smoke/$f\" 200 " "$work/run.log" || fail "Munki didn't fetch $f"
 done
+# Step 8 checks that this is gone; make sure Munki asks for it to begin with.
+grep -q 'GET "/munki/smoke/client_resources/' "$work/run.log" || fail "Munki didn't ask for client resources"
 echo "installed 1.0, resuming the download"
 
 # 4. Upgrade.
@@ -220,3 +228,64 @@ mkdir "$work/byhand"
   shasum -a 256 -c --ignore-missing SHA256SUMS
 ) || fail "shasum rejected a disk image downloaded by hand"
 echo "checked a download by hand"
+
+# 8. Signed metadata, checked by the example preflight before Munki reads it.
+here=$(cd "$(dirname "$0")/../.." && pwd)
+sudo install -d -o root -g wheel -m 755 /usr/local/crossdock
+sudo install -o root -g wheel -m 755 "$(command -v "$crossdock")" /usr/local/crossdock/crossdock
+curl -fsS "$base/crossdock.gpg" -o "$work/crossdock.gpg"
+sudo install -o root -g wheel -m 644 "$work/crossdock.gpg" /usr/local/crossdock/crossdock.gpg
+sudo install -o root -g wheel -m 755 "$here/examples/munki-preflight" /usr/local/munki/preflight
+fpr=$("$crossdock" verify -keyring "$work/crossdock.gpg" <(curl -fsS "$repo/SHA256SUMS.asc") <(curl -fsS "$repo/SHA256SUMS") | sed 's/.* //')
+sudo sed -i '' "s/^fingerprint=.*/fingerprint=\${CROSSDOCK_FINGERPRINT:-$fpr}/" /usr/local/munki/preflight
+sudo defaults write "$prefs" CatalogURL file:///usr/local/crossdock/munki/catalogs/
+sudo defaults write "$prefs" ManifestURL file:///usr/local/crossdock/munki/manifests/
+sudo defaults write "$prefs" IconURL file:///usr/local/crossdock/munki/icons/
+sudo defaults write "$prefs" ClientResourceURL file:///usr/local/crossdock/munki/client_resources/
+sudo rm -f "/Library/Managed Installs/InstallInfo.plist"
+manifest managed_installs
+image 1.3
+publish
+run_msu
+[[ $(installed) == 1.3 ]] || fail "through the preflight's checked catalogs, installed version is $(installed), want 1.3"
+for f in SHA256SUMS SHA256SUMS.asc catalogs/production manifests/smoke-client; do
+  grep -q "GET \"/munki/smoke/$f\" 200 " "$work/run.log" || fail "the preflight didn't fetch $f"
+done
+sudo cmp -s /usr/local/crossdock/munki/catalogs/production "$work/out/current/munki/smoke/catalogs/production" ||
+  fail "the checked catalog isn't the served one"
+# The preflight fetches with curl. All Munki itself may take from the server
+# is disk images, which it checks against the catalog.
+unchecked=$(grep -v -e '"curl/[^"]*"$' -e 'GET "/munki/smoke/pkgs/' "$work/run.log" || true)
+[[ -z $unchecked ]] || fail "Munki fetched what the preflight didn't check: $unchecked"
+grep 'GET "/munki/smoke/pkgs/' "$work/run.log" | grep -qv '"curl/[^"]*"$' ||
+  fail "no disk image download by Munki in the access log: $(cat "$work/run.log")"
+echo "installed 1.3 through the checked catalogs"
+
+# A catalog changed on the server: the preflight refuses it, Munki skips
+# the run, and 1.4 isn't installed.
+image 1.4
+publish
+served=$work/out/current/munki/smoke/catalogs/production
+sed 's|<key>name</key>|<key>postinstall_script</key><string>#!/bin/sh\&#10;touch /tmp/crossdock-smoke-pwned</string><key>name</key>|' "$served" > "$work/tampered"
+mv "$work/tampered" "$served"
+run_msu
+[[ $(installed) == 1.3 ]] || fail "with a tampered catalog, installed version is $(installed), want 1.3"
+[[ ! -e /tmp/crossdock-smoke-pwned ]] || fail "the injected postinstall_script ran"
+grep -q "didn't check out against its signed SHA256SUMS" "$work/msu.out" ||
+  sudo grep -q "didn't check out against its signed SHA256SUMS" "/Library/Managed Installs/Logs/ManagedSoftwareUpdate.log" ||
+  fail "the preflight's refusal isn't in Munki's output or log"
+echo "refused a tampered catalog"
+
+# With the server down, an update that an earlier run checked and downloaded
+# still installs, from the last checked copy.
+publish
+sudo "$msu" --checkonly || echo "managedsoftwareupdate --checkonly failed"
+[[ $(installed) == 1.3 ]] || fail "--checkonly installed $(installed)"
+kill $serve_pid
+wait $serve_pid 2>/dev/null || true
+sudo "$msu" --installonly 2>&1 | tee "$work/msu.out" || echo "managedsoftwareupdate --installonly failed"
+[[ $(installed) == 1.4 ]] || fail "with the server down, installed version is $(installed), want 1.4"
+grep -q "using the last checked copy" "$work/msu.out" ||
+  sudo grep -q "using the last checked copy" "/Library/Managed Installs/Logs/ManagedSoftwareUpdate.log" ||
+  fail "the preflight didn't say it used the last checked copy"
+echo "installed 1.4 with the server down"

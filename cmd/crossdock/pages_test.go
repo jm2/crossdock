@@ -203,8 +203,21 @@ repos:
 				t.Errorf("%s/index.html lacks %s or its digest", repo, rel)
 			}
 		}
-		if n := strings.Count(string(sums), "\n"); n != len(pkgs) {
-			t.Errorf("%s/SHA256SUMS has %d lines for %d packages", repo, n, len(pkgs))
+		// A Munki repo's also lists what clients fetch besides the images,
+		// by path, after the packages.
+		var meta []string
+		if repo == "munki/mac" {
+			meta = []string{"catalogs/all", "catalogs/production", "manifests/mac"}
+		}
+		for _, m := range meta {
+			b, _ := os.ReadFile(filepath.Join(dir, filepath.FromSlash(m)))
+			sum := sha256.Sum256(b)
+			if line := hex.EncodeToString(sum[:]) + "  " + m + "\n"; !strings.HasSuffix(string(sums), line) && !strings.Contains(string(sums), line) {
+				t.Errorf("%s/SHA256SUMS lacks %q:\n%s", repo, line, sums)
+			}
+		}
+		if n := strings.Count(string(sums), "\n"); n != len(pkgs)+len(meta) {
+			t.Errorf("%s/SHA256SUMS has %d lines for %d packages and %d metadata files", repo, n, len(pkgs), len(meta))
 		}
 		verifySums(t, cur, dir)
 	}

@@ -47,7 +47,9 @@ installed size free.
   actually run on the Macs.
 - Integrity: Munki catalogs aren't signed, and a pkginfo can carry scripts
   that Munki runs as root. Over plain HTTP on a shared LAN, that's a path to
-  root on the Macs. It needs TLS or a tailnet-only URL (Phase 4).
+  root on the Macs. It needs TLS or a tailnet-only URL (Phase 4), or, since
+  0.4, the signed `SHA256SUMS` that lists the catalogs and manifests,
+  checked by `examples/munki-preflight` with `crossdock verify`.
 - Manual installs: Munki strips the quarantine flag; a browser download
   keeps it. On macOS 15+, an unsigned app copied from a downloaded DMG
   needs the System Settings "Open Anyway" step before it runs.

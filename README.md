@@ -92,6 +92,7 @@ is fine on a LAN. For the internet, put nginx or Caddy in front (see
 crossdock publish -c crossdock.yaml          # see examples/crossdock.yaml
 crossdock serve -c crossdock.yaml
 crossdock inspect some.deb some.pkg.tar.zst  # show parsed metadata as JSON
+crossdock verify -keyring crossdock.gpg SHA256SUMS.asc SHA256SUMS   # check a repo's signed checksums
 ```
 
 Each publish builds a fresh release directory, swaps `current` atomically,
@@ -254,7 +255,13 @@ sha256sum -c --ignore-missing SHA256SUMS
 ```
 
 On a Mac, use `shasum -a 256 -c --ignore-missing SHA256SUMS`; `gpgv` comes
-with GnuPG (`brew install gnupg`).
+with GnuPG (`brew install gnupg`). `crossdock verify -keyring crossdock.gpg
+SHA256SUMS.asc SHA256SUMS` checks the signature too, on any system
+crossdock runs on.
+
+A Munki repo's `SHA256SUMS` also lists its catalogs, manifests and icons,
+after the disk images, by their paths in the repo (`catalogs/all`). With
+`--ignore-missing`, a check by hand skips them.
 
 The snippets need the address clients use. With `serve.public_url` set,
 it's written into the pages. Without it, the pages carry a
@@ -363,11 +370,15 @@ sudo defaults write /Library/Preferences/ManagedInstalls SoftwareRepoURL https:/
 sudo defaults write /Library/Preferences/ManagedInstalls ClientIdentifier jm2
 ```
 
-Munki catalogs and manifests aren't signed, and a pkginfo can carry
-scripts that Munki runs as root, so anyone who can tamper with the
-connection can run code on the Macs. Serve Munki over HTTPS (`tls internal`
-in Caddy plus `SoftwareRepoCACertificate` on each Mac works on a LAN) or
-only on a tailnet address. See [Munki](#munki-macos) for what to upload.
+Munki doesn't check signatures, and a pkginfo can carry scripts that
+Munki runs as root, so anyone who can tamper with the connection can run
+code on the Macs. With a signed repo, install
+[`examples/munki-preflight`](examples/munki-preflight), which checks the
+catalogs and manifests against the signed `SHA256SUMS` before Munki reads
+them (see [Checking catalogs on the client](#checking-catalogs-on-the-client)).
+Otherwise, serve Munki over HTTPS (`tls internal` in Caddy plus
+`SoftwareRepoCACertificate` on each Mac works on a LAN) or only on a
+tailnet address. See [Munki](#munki-macos) for what to upload.
 
 | Format | Layout under `current/` |
 |---|---|
@@ -436,6 +447,51 @@ A Munki client reads one `SoftwareRepoURL`, so use one Munki repo and
 split it with catalogs and manifests. `crossdock inspect <file>.dmg`
 prints the trailer and the pkginfo as publish would write it (except
 `installer_item_hash`, which takes a full read).
+
+#### Checking catalogs on the client
+
+Munki doesn't check signatures, and a pkginfo can carry scripts that Munki
+runs as root, so anyone who can change a catalog on its way to a Mac can
+run code there. A signed repo's `SHA256SUMS` lists every catalog, manifest
+and icon, and [`examples/munki-preflight`](examples/munki-preflight) checks
+them before Munki reads them:
+
+1. It fetches `SHA256SUMS` and `SHA256SUMS.asc` and checks the signature
+   with `crossdock verify` against a key installed on the Mac (and,
+   optionally, a pinned fingerprint).
+2. It fetches every catalog, manifest and icon the list names into a
+   staging directory, and `crossdock verify -dir` checks that every file
+   there is listed, with its SHA-256.
+3. Only then does it swap them into `/usr/local/crossdock/munki`, where
+   Munki's `CatalogURL`, `ManifestURL` and `IconURL` point (`file://`
+   URLs). Disk images still come from `SoftwareRepoURL`, and Munki checks
+   each one against `installer_item_hash` in the checked catalog.
+
+Set `ClientResourceURL` to a `file://` URL as well. Otherwise Munki asks the
+server for Managed Software Center customizations, which crossdock doesn't
+publish and nothing checks.
+
+If any check fails, the script exits non-zero, and Munki skips that run. If
+the server can't be reached, or takes too long, Munki goes on with the last
+checked copy, so it can still install what it has downloaded.
+
+Install it root-owned as `/usr/local/munki/preflight`, with crossdock's
+darwin build and the repo's `crossdock.gpg` in `/usr/local/crossdock`, all
+root-owned. Don't run a verifier from a directory your user can write to,
+such as Homebrew's: the preflight runs as root. The script's comments list
+the `defaults` to set, and a last step: deleting Munki's `InstallInfo.plist`.
+It lists the pending updates from before setup, with scripts from unchecked
+catalogs, and Munki installs from it without reading the catalogs again.
+
+Get `crossdock.gpg` in a way that nobody on the network can change: copy it
+over SSH, or check its fingerprint against the one `crossdock publish` logs
+on the server. The landing page's fingerprint is no check on a key from the
+same plain-HTTP server, since whoever can swap one can swap both.
+
+The preflight doesn't stop an old, validly signed `SHA256SUMS` being
+replayed, which can only offer what the repo offered then. CI runs it with
+the real Munki client, including a catalog changed on the server, which it
+refuses, and a server that's down.
 
 ## Requirements
 
