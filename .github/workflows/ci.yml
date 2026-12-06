@@ -98,6 +98,33 @@ jobs:
       - name: Test
         run: go test -race -count=1 -fullpath ./...
 
+  govulncheck:
+    name: govulncheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      # govulncheck may need a newer Go than go.mod to build itself; GOTOOLCHAIN
+      # fetches one just for the install. The scan itself runs with the go.mod
+      # Go, so it reports the standard library the release ships with.
+      - name: Install govulncheck
+        working-directory: ${{ runner.temp }}
+        env:
+          GOTOOLCHAIN: auto
+        run: go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
+
+      - name: Scan
+        run: |
+          go version
+          "$(go env GOPATH)/bin/govulncheck" ./...
+
   # Real dnf against a signed repo served by `crossdock serve`, on every
   # supported RPM distro: repo_gpgcheck verifies repomd.xml.asc, then dnf
   # lists and downloads the packages; a tampered repomd.xml must be

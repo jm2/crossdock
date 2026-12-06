@@ -506,11 +506,17 @@ That test does a path-triggered publish, then has apt install and upgrade
 from `:8080`. `build-aux/ci/dnf-smoke.sh` and `pacman-smoke.sh` run the
 real dnf and pacman against signed repos in Fedora 44/45, AlmaLinux 10 and
 Arch containers, and check that a tampered index is rejected. Dependabot
-keeps Go modules and Actions current, and auto-merges its grouped minor
+checks Go modules and Actions daily, and auto-merges its grouped minor
 and patch updates once the required checks pass. Major and security
-updates wait for review. Tagging `vX.Y.Z` with a matching `CHANGELOG.md` section
+updates wait for review. govulncheck scans `main` on every push and pull
+request and daily, and daily the binaries in the latest release's packages
+(`.github/workflows/govulncheck.yml`); a vulnerability in the release opens
+an issue, fixed by a release built with a fixed Go and fixed modules.
+Tagging `vX.Y.Z` with a matching `CHANGELOG.md` section
 builds the archives, `.deb`, `.rpm` (Fedora 44) and Arch package, then
 creates a draft release with `SHA256SUMS.txt` and provenance attestations.
+It refuses to build unless `go.mod`'s go line names the newest patch of its
+Go version.
 The Arch job also syncs crossdock's own repo with real pacman.
 
 ## License
