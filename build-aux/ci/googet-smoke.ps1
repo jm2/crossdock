@@ -9,8 +9,8 @@
 #      locked-down machine: in Constrained Language Mode, with googet's own
 #      install script constrained too, as under a WDAC or AppLocker policy,
 #      and under Windows client's default execution policy (Restricted).
-#      googet is missing, so its if block installs GooGet from the
-#      jm2/googet release, the build for the runner's architecture (x64 or
+#      googet is missing, so its if block installs GooGet from
+#      google/googet's release, the build for the runner's architecture (x64 or
 #      ARM64); the page comes over plain HTTP, so the snippet sets
 #      allowunsafeurl in googet.conf; and the rest adds the crossdock repo
 #   3. installs the package from the repo and checks its file

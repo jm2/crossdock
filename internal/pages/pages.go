@@ -463,17 +463,18 @@ func sumLine(sha256, name string) string {
 // from downloads pinned by SHA-256. Update these together with the Munki CI
 // job and build-aux/ci/googet-smoke.ps1, which run the snippets for real.
 const (
-	// google/googet's newest release on GitHub is v2.20.0 (2024), so the
-	// snippet installs GooGet from the jm2/googet fork's release: it takes
-	// googet.exe out of the googet package and has it install that package,
-	// which a googet without any repo can do there. ARM64 machines get the
-	// arm64 build, as googet only installs packages for its own architecture
-	// and those it can emulate: an x86_64 googet never picks arm64 packages.
-	googetRelease     = "https://github.com/jm2/googet/releases/download/v3.5.0-rc2/"
-	googetX64URL      = googetRelease + "googet.x86_64.3.5.0-rc2%400.goo"
-	googetX64SHA256   = "955bcc5e5c89ab481ee0bef820fcdb61568e7c4eda90075e84040f6590277967"
-	googetARM64URL    = googetRelease + "googet.arm64.3.5.0-rc2%400.goo"
-	googetARM64SHA256 = "b6a6c8eb50bb4f6421b6da2e70bdd47afa1e87c861b46d17193f2702e13c37a7"
+	// The snippet installs GooGet from google/googet's 3.5.0 release on
+	// GitHub (the hashes are its SHA256SUMS): it takes googet.exe out of the
+	// googet package and has it install that package, which a googet without
+	// any repo can do there. ARM64 machines get the arm64 build, as googet
+	// only installs packages for its own architecture and those it can
+	// emulate: an x86_64 googet never picks arm64 packages.
+	googetVersion     = "3.5.0"
+	googetRelease     = "https://github.com/google/googet/releases/download/v" + googetVersion + "/"
+	googetX64URL      = googetRelease + "googet.x86_64." + googetVersion + "%400.goo"
+	googetX64SHA256   = "21341f62eaa6cad428729d0718ad7ea7911aa7755dc1fc2659b07fa8a1f7a6fe"
+	googetARM64URL    = googetRelease + "googet.arm64." + googetVersion + "%400.goo"
+	googetARM64SHA256 = "7931c586d0594c96920dff9f66d5026d1adf72c5eb1835b7d7c95363b1e05706"
 
 	munkitoolsVersion = "7.4.2"
 	munkitoolsPkg     = "munkitools-7.4.2.5904.pkg"
@@ -624,7 +625,7 @@ func snippetText(r config.Repo, c Common) (string, string, []string) {
 		l("googet addrepo ", r.Name, " ", repoURL)
 		l("googet available")
 		return "GooGet", b.String(), []string{
-			"Run it in an elevated PowerShell. Where googet isn't installed, the if block installs GooGet 3.5.0-rc2 from the jm2/googet release on GitHub: it downloads the googet package for the machine's architecture (x64 or ARM64), checks it against its SHA-256, then has the googet.exe inside install it.",
+			"Run it in an elevated PowerShell. Where googet isn't installed, the if block installs GooGet " + googetVersion + " from google/googet's release on GitHub: it downloads the googet package for the machine's architecture (x64 or ARM64), checks it against its SHA-256, then has the googet.exe inside install it.",
 			"GooGet has no index signatures: serve it over HTTPS, or keep it on a trusted LAN. GooGet skips http:// repos unless googet.conf sets allowunsafeurl: true, which the snippet sets when this page comes over plain HTTP. It applies to every repo on that machine.",
 		}
 	case config.FormatMunki:

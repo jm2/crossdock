@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The GooGet snippet installs GooGet 3.5.0 from [google/googet's
+  release](https://github.com/google/googet/releases/tag/v3.5.0), now that it's out, in place
+  of the 3.5.0-rc2 build from the jm2/googet fork: the x64 or ARM64 googet package, pinned by
+  SHA-256 as before. Machines that already have googet keep theirs.
+
+### Security
+
+- Builds use Go 1.27.5, which fixes security issues in `net/http`, `encoding/json`, `mime` and
+  `mime/multipart`.
+- golang.org/x/crypto 0.61.0 and golang.org/x/sys 0.51.0. crossdock doesn't use x/crypto's
+  `openpgp` package, which GO-2026-5932 is about, but govulncheck reported the module.
+
 ## [0.4.0] — 2026-12-06
 
 ### Added
