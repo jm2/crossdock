@@ -233,7 +233,7 @@ jobs:
         run: sudo cat "/Library/Managed Installs/Logs/ManagedSoftwareUpdate.log" || true
 
   # The landing page's GooGet snippet on Windows runners without GooGet, in
-  # Constrained Language Mode: it installs GooGet from the jm2/googet
+  # Constrained Language Mode: it installs GooGet from google/googet's
   # release (the x64 or ARM64 build), adds a goo repo served by `crossdock
   # serve`, and installs a package from it.
   googet:
