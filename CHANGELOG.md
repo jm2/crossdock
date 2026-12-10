@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The GooGet snippet installs GooGet 3.5.1 from [google/googet's
+  release](https://github.com/google/googet/releases/tag/v3.5.1), up from 3.5.0. Its
+  `install.ps1` keeps unexpanded `%VAR%` entries and the registry value type when it adds
+  GooGet's root to the machine `Path`, and doesn't add the root a second time. Machines that
+  already have googet keep theirs.
+
 ## [0.4.1] — 2026-12-09
 
 ### Changed
