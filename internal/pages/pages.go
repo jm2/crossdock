@@ -463,18 +463,18 @@ func sumLine(sha256, name string) string {
 // from downloads pinned by SHA-256. Update these together with the Munki CI
 // job and build-aux/ci/googet-smoke.ps1, which run the snippets for real.
 const (
-	// The snippet installs GooGet from google/googet's 3.5.0 release on
+	// The snippet installs GooGet from google/googet's 3.5.1 release on
 	// GitHub (the hashes are its SHA256SUMS): it takes googet.exe out of the
 	// googet package and has it install that package, which a googet without
 	// any repo can do there. ARM64 machines get the arm64 build, as googet
 	// only installs packages for its own architecture and those it can
 	// emulate: an x86_64 googet never picks arm64 packages.
-	googetVersion     = "3.5.0"
+	googetVersion     = "3.5.1"
 	googetRelease     = "https://github.com/google/googet/releases/download/v" + googetVersion + "/"
 	googetX64URL      = googetRelease + "googet.x86_64." + googetVersion + "%400.goo"
-	googetX64SHA256   = "21341f62eaa6cad428729d0718ad7ea7911aa7755dc1fc2659b07fa8a1f7a6fe"
+	googetX64SHA256   = "97f0de3e2e67a93d482ef1a5ef81cbf1c146db42f931d3da85706d09e1b43eaf"
 	googetARM64URL    = googetRelease + "googet.arm64." + googetVersion + "%400.goo"
-	googetARM64SHA256 = "7931c586d0594c96920dff9f66d5026d1adf72c5eb1835b7d7c95363b1e05706"
+	googetARM64SHA256 = "5b0ca28af71ef3f6220330685918fbe5a52ec35674f806cae7083a44e02be88e"
 
 	munkitoolsVersion = "7.4.2"
 	munkitoolsPkg     = "munkitools-7.4.2.5904.pkg"
